@@ -68,10 +68,23 @@ class TabletApiController extends Controller
             'ip' => $request->ip(),
         ])->save();
 
-        return response()->json([
-            'command' => $tablet->pendingCommand(),
-            'seq' => $tablet->command_seq,
+        $command = $tablet->pendingCommand();
+
+        $response = [
+            'command' => $command,
+            'seq' => (int) $tablet->command_seq,
             'name' => $tablet->name,
-        ]);
+        ];
+
+        // Only hand over the FsMart login when there is a pending Connect, so the
+        // password isn't sent on every check-in.
+        if ($command === 'connect' && $tablet->hasSiteLogin()) {
+            $response['login'] = [
+                'username' => $tablet->site_username,
+                'password' => $tablet->site_password,
+            ];
+        }
+
+        return response()->json($response);
     }
 }

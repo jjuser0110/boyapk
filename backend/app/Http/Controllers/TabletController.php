@@ -58,6 +58,22 @@ class TabletController extends Controller
         return response()->json(['ok' => true]);
     }
 
+    /** Set (or clear) the FsMart account this tablet signs in with on Connect. */
+    public function setLogin(Request $request, Tablet $tablet): JsonResponse
+    {
+        $data = $request->validate([
+            'site_username' => ['nullable', 'string', 'max:190'],
+            'site_password' => ['nullable', 'string', 'max:190'],
+        ]);
+
+        $tablet->update([
+            'site_username' => $data['site_username'] ?: null,
+            'site_password' => $data['site_password'] ?: null,
+        ]);
+
+        return response()->json(['ok' => true]);
+    }
+
     public function destroy(Tablet $tablet): JsonResponse
     {
         $tablet->delete();

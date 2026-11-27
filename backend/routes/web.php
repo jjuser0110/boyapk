@@ -20,5 +20,6 @@ Route::middleware('auth')->group(function () {
     Route::post('/tablets/{tablet}/connect', [TabletController::class, 'connect'])->name('tablets.connect');
     Route::post('/tablets/{tablet}/close', [TabletController::class, 'close'])->name('tablets.close');
     Route::patch('/tablets/{tablet}', [TabletController::class, 'rename'])->name('tablets.rename');
+    Route::post('/tablets/{tablet}/login', [TabletController::class, 'setLogin'])->name('tablets.setLogin');
     Route::delete('/tablets/{tablet}', [TabletController::class, 'destroy'])->name('tablets.destroy');
 });

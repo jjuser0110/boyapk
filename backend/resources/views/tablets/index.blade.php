@@ -40,12 +40,13 @@
             <th>Tablet</th>
             <th>Status</th>
             <th>Showing</th>
+            <th>FsMart login</th>
             <th>Last seen</th>
             <th style="text-align:right;">Actions</th>
         </tr>
         </thead>
         <tbody id="rows">
-        <tr><td colspan="5" class="empty">Loading…</td></tr>
+        <tr><td colspan="6" class="empty">Loading…</td></tr>
         </tbody>
     </table>
 </div>
@@ -86,7 +87,7 @@
 
         const rows = document.getElementById('rows');
         if (!tablets.length) {
-            rows.innerHTML = '<tr><td colspan="5" class="empty">No tablets yet. Install the app on a tablet and set this server in it.</td></tr>';
+            rows.innerHTML = '<tr><td colspan="6" class="empty">No tablets yet. Install the app on a tablet and set this server in it.</td></tr>';
             return;
         }
         rows.innerHTML = tablets.map(t => `
@@ -99,11 +100,17 @@
                     <span class="dot" style="background:${t.online ? 'var(--ok)' : '#9ca3af'}"></span>${t.online ? 'Online' : 'Offline'}
                 </td>
                 <td><span class="badge badge-${esc(t.screen)}">${esc(screenLabel[t.screen] || t.screen)}</span></td>
+                <td>
+                    ${t.has_login
+                        ? `<span class="muted" title="Signs in as ${esc(t.site_username)}">🔑 ${esc(t.site_username)}</span>`
+                        : '<span class="muted">—</span>'}
+                </td>
                 <td class="muted">${esc(t.last_seen || 'never')}</td>
                 <td>
                     <div class="actions">
                         <button class="btn-primary" onclick="send(${t.id}, 'connect', this)" ${t.online ? '' : 'disabled'}>Connect</button>
                         <button class="btn-danger" onclick="send(${t.id}, 'close', this)" ${t.online ? '' : 'disabled'}>Close</button>
+                        <button class="btn-light" onclick="setLogin(${t.id})" title="Set the FsMart login used on Connect">Login</button>
                         <button class="btn-light" onclick="removeTablet(${t.id})" title="Remove from list">✕</button>
                     </div>
                 </td>
@@ -135,6 +142,20 @@
         const name = prompt('Tablet name', current);
         if (!name || name === current) return;
         try { await api('PATCH', '/' + id, { name }); } catch (e) { alert(e.message); }
+        refresh();
+    }
+
+    async function setLogin(id) {
+        const t = byId[id] || {};
+        const username = prompt('FsMart username for ' + (t.name || 'this tablet') + '\n(leave empty to clear):', t.site_username || '');
+        if (username === null) return;
+        let password = '';
+        if (username !== '') {
+            password = prompt('FsMart password for ' + username + ':', '');
+            if (password === null) return;
+        }
+        try { await api('POST', '/' + id + '/login', { site_username: username, site_password: password }); }
+        catch (e) { alert(e.message); }
         refresh();
     }
 

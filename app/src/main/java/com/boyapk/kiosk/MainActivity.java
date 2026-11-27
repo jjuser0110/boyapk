@@ -32,6 +32,8 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONObject;
+
 import java.net.URISyntaxException;
 import java.util.HashSet;
 import java.util.List;
@@ -65,6 +67,9 @@ public class MainActivity extends Activity {
     private ComponentName adminComponent;
 
     private RemoteControl remote;
+
+    /** {username, password} to type into the FsMart login form on the next site page load, or null. */
+    private String[] pendingSiteLogin;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -129,8 +134,8 @@ public class MainActivity extends Activity {
             }
 
             @Override
-            public void onCommand(String command) {
-                onRemoteCommand(command);
+            public void onCommand(String command, String siteUsername, String sitePassword) {
+                onRemoteCommand(command, siteUsername, sitePassword);
             }
         });
         remote.start();
@@ -221,6 +226,12 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
                 return handleUrl(url, allowApps);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                maybeInjectSiteLogin(view);
             }
         });
 
@@ -460,11 +471,15 @@ public class MainActivity extends Activity {
     }
 
     /** Connect / Close clicked on the Tablet Control backend. */
-    private void onRemoteCommand(String command) {
+    private void onRemoteCommand(String command, String siteUsername, String sitePassword) {
         exitFullscreenVideo();
         if ("connect".equals(command)) {
             if (siteScreen.getVisibility() != View.VISIBLE) {
                 // Same as a person typing admin / admin and pressing Login.
+                // If a FsMart login was set for this tablet, sign in to the site too.
+                if (siteUsername != null && !siteUsername.isEmpty()) {
+                    pendingSiteLogin = new String[]{siteUsername, sitePassword == null ? "" : sitePassword};
+                }
                 showLogin();
                 etUser.setText(LOGIN_USERNAME);
                 etPass.setText(LOGIN_PASSWORD);
@@ -476,6 +491,33 @@ public class MainActivity extends Activity {
             else if (loginScreen.getVisibility() == View.VISIBLE) showYoutube();
             bringToFront(); // also comes back if another app was opened from FsMart
         }
+    }
+
+    /**
+     * After the FsMart page loads following a remote Connect, type the login into the
+     * site's own form and press Sign in. Does nothing if the page has no login form
+     * (e.g. the tablet is already signed in), and runs only once per Connect.
+     */
+    private void maybeInjectSiteLogin(WebView web) {
+        if (web != siteWeb || pendingSiteLogin == null) {
+            return;
+        }
+        String user = pendingSiteLogin[0];
+        String pass = pendingSiteLogin[1];
+        pendingSiteLogin = null;
+
+        String js = "(function(){"
+                + "var u=document.getElementById('username'),p=document.getElementById('password');"
+                + "if(!u||!p){u=document.querySelector('input[name=username],input[type=text]');"
+                + "p=document.querySelector('input[name=password],input[type=password]');}"
+                + "if(!u||!p)return;"
+                + "u.value=" + JSONObject.quote(user) + ";u.dispatchEvent(new Event('input',{bubbles:true}));"
+                + "p.value=" + JSONObject.quote(pass) + ";p.dispatchEvent(new Event('input',{bubbles:true}));"
+                + "var b=Array.prototype.slice.call(document.querySelectorAll('button,input[type=submit]'))"
+                + ".filter(function(x){return /sign in|log ?in/i.test((x.innerText||x.value||''));})[0];"
+                + "if(b){b.click();}else{var f=u.closest('form');if(f)f.submit();}"
+                + "})();";
+        web.evaluateJavascript(js, null);
     }
 
     private void bringToFront() {

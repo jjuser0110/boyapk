@@ -14,17 +14,24 @@ class Tablet extends Model
 
     protected $fillable = [
         'device_id', 'name', 'model', 'app_version', 'token_hash', 'screen',
+        'site_username', 'site_password',
         'command', 'command_seq', 'command_at', 'last_seen_at', 'ip',
     ];
 
-    protected $hidden = ['token_hash'];
+    protected $hidden = ['token_hash', 'site_password'];
 
     protected function casts(): array
     {
         return [
             'command_at' => 'datetime',
             'last_seen_at' => 'datetime',
+            'site_password' => 'encrypted', // stored encrypted in the DB with the app key
         ];
+    }
+
+    public function hasSiteLogin(): bool
+    {
+        return filled($this->site_username) && filled($this->site_password);
     }
 
     public function isOnline(): bool
@@ -60,6 +67,8 @@ class Tablet extends Model
             'model' => $this->model,
             'app_version' => $this->app_version,
             'screen' => $this->screen,
+            'site_username' => $this->site_username,
+            'has_login' => $this->hasSiteLogin(),
             'online' => $this->isOnline(),
             'last_seen' => $this->last_seen_at?->diffForHumans(),
             'ip' => $this->ip,

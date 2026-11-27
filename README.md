@@ -119,7 +119,11 @@ it pins itself again when you return.
 
 The `backend/` folder is a Laravel app that lists every tablet running the APK. For each tablet
 (or all at once) you can click:
-- **Connect**: the app types `admin` / `admin` into its login page, presses Login and opens fsmart.vip.
+- **Connect**: the app types `admin` / `admin` into its own login page, presses Login and opens fsmart.vip.
+  If you set a **FsMart login** for the tablet (the **Login** button on its row), the app also fills that
+  username and password into the fsmart.vip sign-in form and presses Sign in, so the tablet lands logged in.
+  If the tablet is already signed in to fsmart.vip, it just opens the site. The FsMart password is stored
+  encrypted in the backend and is only sent to the tablet together with a Connect.
 - **Close**: the app presses Close and goes back to YouTube. If another app was opened from FsMart,
   Free YouTube comes back to the front.
 

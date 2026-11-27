@@ -38,8 +38,12 @@ public class RemoteControl {
         /** Which screen is showing now: "youtube", "login" or "site". Called on the main thread. */
         String currentScreen();
 
-        /** A command from the backend: "connect" or "close". Called on the main thread. */
-        void onCommand(String command);
+        /**
+         * A command from the backend: "connect" or "close". Called on the main thread.
+         * For "connect", siteUsername / sitePassword hold the FsMart login to sign in with,
+         * or null if no login was set for this tablet.
+         */
+        void onCommand(String command, String siteUsername, String sitePassword);
     }
 
     private final Context context;
@@ -131,10 +135,18 @@ public class RemoteControl {
             String command = res.isNull("command") ? null : res.optString("command", null);
             if (res.has("name")) prefs.edit().putString("name", res.optString("name")).apply();
 
+            String siteUser = null, sitePass = null;
+            JSONObject login = res.optJSONObject("login");
+            if (login != null) {
+                siteUser = login.optString("username", null);
+                sitePass = login.optString("password", null);
+            }
+
             if (seq != lastSeq) {
                 prefs.edit().putLong("lastSeq", seq).apply();
                 if (seq > lastSeq && command != null) {
-                    main.post(() -> listener.onCommand(command));
+                    final String cmd = command, u = siteUser, p = sitePass;
+                    main.post(() -> listener.onCommand(cmd, u, p));
                 }
             }
             status = "Connected";
