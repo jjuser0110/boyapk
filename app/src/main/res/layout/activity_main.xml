@@ -146,7 +146,7 @@
         </LinearLayout>
     </ScrollView>
 
-    <!-- ===== Screen 3: dw88c.com ===== -->
+    <!-- ===== Screen 3: FsMart (fsmart.vip) ===== -->
     <LinearLayout
         android:id="@+id/siteScreen"
         android:layout_width="match_parent"
@@ -168,7 +168,7 @@
                 android:layout_height="match_parent"
                 android:layout_weight="1"
                 android:gravity="center_vertical"
-                android:text="dw88c.com"
+                android:text="FsMart"
                 android:textColor="#FFFFFF"
                 android:textSize="20sp"
                 android:textStyle="bold" />

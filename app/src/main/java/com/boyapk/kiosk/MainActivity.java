@@ -8,7 +8,8 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.graphics.Bitmap;
+import android.content.SharedPreferences;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -31,11 +32,16 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.net.URISyntaxException;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
 public class MainActivity extends Activity {
 
     // ====== Settings you may want to change ======
     private static final String YOUTUBE_URL = "https://m.youtube.com/";
-    private static final String SITE_URL = "https://dw88c.com";
+    private static final String SITE_URL = "https://fsmart.vip";
     private static final String LOGIN_USERNAME = "admin";
     private static final String LOGIN_PASSWORD = "admin";
     // ============================================
@@ -57,6 +63,8 @@ public class MainActivity extends Activity {
 
     private DevicePolicyManager dpm;
     private ComponentName adminComponent;
+
+    private RemoteControl remote;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -87,8 +95,8 @@ public class MainActivity extends Activity {
         tvError = findViewById(R.id.tvError);
 
         CookieManager.getInstance().setAcceptCookie(true);
-        setupWebView(youtubeWeb);
-        setupWebView(siteWeb);
+        setupWebView(youtubeWeb, false); // YouTube page: never leave the app
+        setupWebView(siteWeb, true);     // FsMart page: links may open other apps
 
         if (savedInstanceState != null) {
             youtubeWeb.restoreState(savedInstanceState);
@@ -113,6 +121,25 @@ public class MainActivity extends Activity {
         findViewById(R.id.youtubeTitle).setOnClickListener(v -> onTitleTapped());
 
         setupDeviceOwnerPolicies();
+
+        remote = new RemoteControl(this, new RemoteControl.Listener() {
+            @Override
+            public String currentScreen() {
+                return currentScreenName();
+            }
+
+            @Override
+            public void onCommand(String command) {
+                onRemoteCommand(command);
+            }
+        });
+        remote.start();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (remote != null) remote.stop();
+        super.onDestroy();
     }
 
     // ---------------------------------------------------------------- screens
@@ -170,7 +197,7 @@ public class MainActivity extends Activity {
 
     // ---------------------------------------------------------------- webview
 
-    private void setupWebView(WebView web) {
+    private void setupWebView(WebView web, final boolean allowApps) {
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -187,18 +214,13 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return handleUrl(request.getUrl());
+                return handleUrl(request.getUrl().toString(), allowApps);
             }
 
             @SuppressWarnings("deprecation")
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                return handleUrl(Uri.parse(url));
-            }
-
-            @Override
-            public void onPageStarted(WebView view, String url, Bitmap favicon) {
-                super.onPageStarted(view, url, favicon);
+                return handleUrl(url, allowApps);
             }
         });
 
@@ -224,13 +246,99 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Keep everything inside the app: only http/https pages load, other schemes (open-in-app links) are blocked. */
-    private boolean handleUrl(Uri uri) {
-        String scheme = uri.getScheme();
+    /**
+     * Web pages load inside the WebView. Links to other apps (intent://, whatsapp://, tg://, tel:, ...)
+     * open that app when allowApps is true, and are blocked otherwise.
+     */
+    private boolean handleUrl(String url, boolean allowApps) {
+        String scheme = Uri.parse(url).getScheme();
         if (scheme == null) return true;
         scheme = scheme.toLowerCase();
-        return !(scheme.equals("http") || scheme.equals("https") || scheme.equals("about")
-                || scheme.equals("data") || scheme.equals("blob") || scheme.equals("javascript"));
+        if (scheme.equals("http") || scheme.equals("https") || scheme.equals("about")
+                || scheme.equals("data") || scheme.equals("blob") || scheme.equals("javascript")) {
+            return false;
+        }
+        if (allowApps) openExternalApp(url);
+        return true;
+    }
+
+    private void openExternalApp(String url) {
+        Intent intent;
+        try {
+            if (url.startsWith("intent:")) {
+                intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+                intent.addCategory(Intent.CATEGORY_BROWSABLE);
+                intent.setComponent(null);
+                intent.setSelector(null);
+            } else {
+                intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            }
+        } catch (URISyntaxException e) {
+            return;
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+
+        List<ResolveInfo> handlers = getPackageManager().queryIntentActivities(intent, 0);
+        if (handlers.isEmpty()) {
+            // App not installed: use the page's fallback link if it has one, else its Play Store page.
+            String fallback = intent.getStringExtra("browser_fallback_url");
+            if (fallback != null && (fallback.startsWith("http://") || fallback.startsWith("https://"))) {
+                siteWeb.loadUrl(fallback);
+                return;
+            }
+            String pkg = intent.getPackage();
+            if (pkg != null) {
+                Intent store = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + pkg));
+                store.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (!getPackageManager().queryIntentActivities(store, 0).isEmpty()) {
+                    intent = store;
+                    handlers = getPackageManager().queryIntentActivities(store, 0);
+                }
+            }
+            if (handlers.isEmpty()) {
+                Toast.makeText(this, "App not installed", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        }
+
+        Set<String> pkgs = new HashSet<>();
+        for (ResolveInfo ri : handlers) pkgs.add(ri.activityInfo.packageName);
+        allowAppsInKiosk(pkgs);
+
+        try {
+            startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(this, "Cannot open app", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /**
+     * Lets other apps start while the kiosk is on.
+     * Device owner: adds them to the lock-task allowlist (remembered), Home brings you back here.
+     * Screen pinning: unpins for now; the app pins itself again when you come back.
+     */
+    private void allowAppsInKiosk(Set<String> pkgs) {
+        if (isDeviceOwner()) {
+            SharedPreferences prefs = getSharedPreferences("kiosk", MODE_PRIVATE);
+            Set<String> allowed = new HashSet<>(prefs.getStringSet("allowedApps", new HashSet<>()));
+            if (allowed.addAll(pkgs)) {
+                prefs.edit().putStringSet("allowedApps", allowed).apply();
+            }
+            applyLockTaskPackages();
+        } else {
+            try {
+                ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+                if (am.getLockTaskModeState() != ActivityManager.LOCK_TASK_MODE_NONE) stopLockTask();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void applyLockTaskPackages() {
+        Set<String> all = new HashSet<>(getSharedPreferences("kiosk", MODE_PRIVATE)
+                .getStringSet("allowedApps", new HashSet<>()));
+        all.add(getPackageName());
+        dpm.setLockTaskPackages(adminComponent, all.toArray(new String[0]));
     }
 
     private void exitFullscreenVideo() {
@@ -248,7 +356,7 @@ public class MainActivity extends Activity {
     private void setupDeviceOwnerPolicies() {
         if (!isDeviceOwner()) return;
         try {
-            dpm.setLockTaskPackages(adminComponent, new String[]{getPackageName()});
+            applyLockTaskPackages();
 
             IntentFilter home = new IntentFilter(Intent.ACTION_MAIN);
             home.addCategory(Intent.CATEGORY_HOME);
@@ -260,7 +368,8 @@ public class MainActivity extends Activity {
             dpm.setStatusBarDisabled(adminComponent, true);  // no pull-down notification bar
 
             if (Build.VERSION.SDK_INT >= 28) {
-                dpm.setLockTaskFeatures(adminComponent, DevicePolicyManager.LOCK_TASK_FEATURE_NONE);
+                // Home button only: lets you get back here from an app opened by a link.
+                dpm.setLockTaskFeatures(adminComponent, DevicePolicyManager.LOCK_TASK_FEATURE_HOME);
             }
         } catch (Exception ignored) {
         }
@@ -296,21 +405,86 @@ public class MainActivity extends Activity {
         pass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         pass.setHint("Admin password");
 
-        AlertDialog.Builder b = new AlertDialog.Builder(this)
-                .setTitle("Exit kiosk mode")
+        new AlertDialog.Builder(this)
+                .setTitle("Admin")
                 .setView(pass)
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton("Exit kiosk", (d, w) -> {
-                    if (LOGIN_PASSWORD.equals(pass.getText().toString())) exitKiosk(false);
+                .setPositiveButton("OK", (d, w) -> {
+                    if (LOGIN_PASSWORD.equals(pass.getText().toString())) showAdminMenu();
                     else Toast.makeText(this, "Wrong password", Toast.LENGTH_SHORT).show();
-                });
-        if (isDeviceOwner()) {
-            b.setNeutralButton("Remove owner", (d, w) -> {
-                if (LOGIN_PASSWORD.equals(pass.getText().toString())) exitKiosk(true);
-                else Toast.makeText(this, "Wrong password", Toast.LENGTH_SHORT).show();
-            });
+                })
+                .show();
+    }
+
+    private void showAdminMenu() {
+        final boolean owner = isDeviceOwner();
+        String[] items = owner
+                ? new String[]{"Server address", "Exit kiosk", "Remove owner (allow uninstall)"}
+                : new String[]{"Server address", "Exit kiosk"};
+        String server = remote.getBackendUrl().isEmpty() ? "not set" : remote.getBackendUrl();
+        new AlertDialog.Builder(this)
+                .setTitle("Server: " + server + "\n" + remote.getStatus())
+                .setItems(items, (d, which) -> {
+                    if (which == 0) showServerDialog();
+                    else if (which == 1) exitKiosk(false);
+                    else exitKiosk(true);
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void showServerDialog() {
+        final EditText url = new EditText(this);
+        url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        url.setHint("https://control.yourstore.com");
+        url.setText(remote.getBackendUrl());
+        new AlertDialog.Builder(this)
+                .setTitle("Tablet Control server address")
+                .setView(url)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", (d, w) -> {
+                    remote.setBackendUrl(url.getText().toString());
+                    Toast.makeText(this, "Saved. The tablet will appear on the server in a few seconds.",
+                            Toast.LENGTH_LONG).show();
+                    hideSystemUI();
+                })
+                .show();
+    }
+
+    // ---------------------------------------------------------------- remote control
+
+    private String currentScreenName() {
+        if (siteScreen.getVisibility() == View.VISIBLE) return "site";
+        if (loginScreen.getVisibility() == View.VISIBLE) return "login";
+        return "youtube";
+    }
+
+    /** Connect / Close clicked on the Tablet Control backend. */
+    private void onRemoteCommand(String command) {
+        exitFullscreenVideo();
+        if ("connect".equals(command)) {
+            if (siteScreen.getVisibility() != View.VISIBLE) {
+                // Same as a person typing admin / admin and pressing Login.
+                showLogin();
+                etUser.setText(LOGIN_USERNAME);
+                etPass.setText(LOGIN_PASSWORD);
+                doLogin();
+            }
+            bringToFront();
+        } else if ("close".equals(command)) {
+            if (siteScreen.getVisibility() == View.VISIBLE) closeSite();
+            else if (loginScreen.getVisibility() == View.VISIBLE) showYoutube();
+            bringToFront(); // also comes back if another app was opened from FsMart
         }
-        b.show();
+    }
+
+    private void bringToFront() {
+        try {
+            Intent i = new Intent(this, MainActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            startActivity(i);
+        } catch (Exception ignored) {
+        }
     }
 
     @SuppressWarnings("deprecation")
